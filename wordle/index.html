@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wordle</title>
+<style>
+  :root { --correct: #6aaa64; --present: #c9b458; --absent: #787c7e; --ink: #121213; --paper: #ffffff; --key: #d3d6da; --line: #d3d6da; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Helvetica Neue", Arial, sans-serif; color: var(--ink); background: var(--paper); min-height: 100vh; display: flex; flex-direction: column; align-items: center; user-select: none; }
+  header { width: 100%; max-width: 500px; display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 28px; letter-spacing: 0.12em; font-weight: 800; }
+  header button { background: none; border: none; font-size: 15px; font-weight: 600; cursor: pointer; padding: 6px 8px; color: var(--ink); }
+  main { flex: 1; width: 100%; max-width: 500px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 12px 8px 16px; gap: 12px; }
+  #toast { height: 34px; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 15px; }
+  #toast span { background: var(--ink); color: var(--paper); padding: 8px 14px; border-radius: 6px; opacity: 0; transition: opacity 0.2s; }
+  #toast span.show { opacity: 1; }
+  #board { display: grid; grid-template-rows: repeat(6, 1fr); gap: 6px; width: min(330px, 100%); aspect-ratio: 5 / 6; }
+  .row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .tile { border: 2px solid var(--line); display: flex; align-items: center; justify-content: center; font-size: 2em; font-weight: 800; text-transform: uppercase; aspect-ratio: 1; transition: transform 0.15s; }
+  .tile.filled { border-color: #878a8c; }
+  .tile.pop { animation: pop 0.12s; }
+  .tile.flip { animation: flip 0.5s ease forwards; }
+  .tile.correct { background: var(--correct); border-color: var(--correct); color: #fff; }
+  .tile.present { background: var(--present); border-color: var(--present); color: #fff; }
+  .tile.absent { background: var(--absent); border-color: var(--absent); color: #fff; }
+  .row.shake { animation: shake 0.5s; }
+  @keyframes pop { 0% { transform: scale(0.9); } 100% { transform: scale(1); } }
+  @keyframes flip { 0% { transform: rotateX(0); } 50% { transform: rotateX(90deg); } 100% { transform: rotateX(0); } }
+  @keyframes shake { 10%, 90% { transform: translateX(-2px); } 20%, 80% { transform: translateX(4px); } 30%, 50%, 70% { transform: translateX(-6px); } 40%, 60% { transform: translateX(6px); } }
+  #keyboard { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+  .krow { display: flex; justify-content: center; gap: 6px; }
+  .key { flex: 1; max-width: 43px; height: 58px; border: none; border-radius: 4px; background: var(--key); font: inherit; font-weight: 700; font-size: 14px; cursor: pointer; color: var(--ink); }
+  .key.wide { flex: 1.5; max-width: 65px; font-size: 12px; }
+  .key.correct { background: var(--correct); color: #fff; }
+  .key.present { background: var(--present); color: #fff; }
+  .key.absent { background: var(--absent); color: #fff; }
+  .key:active { filter: brightness(0.9); }
+  #stats { font-size: 14px; color: #555; text-align: center; min-height: 20px; }
+  #again { display: none; padding: 12px 22px; font: inherit; font-weight: 700; border: none; border-radius: 6px; background: var(--correct); color: #fff; cursor: pointer; }
+  #again.show { display: inline-block; }
+  #panel { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); align-items: center; justify-content: center; padding: 16px; }
+  #panel.show { display: flex; }
+  #panel .card { background: var(--paper); border-radius: 10px; padding: 22px; width: min(380px, 100%); position: relative; }
+  #panel h2 { margin: 0 0 14px; font-size: 18px; text-align: center; letter-spacing: 0.06em; }
+  #statsGrid { display: grid; grid-template-columns: repeat(4, 1fr); text-align: center; gap: 6px; margin-bottom: 16px; }
+  #statsGrid b { display: block; font-size: 26px; }
+  #statsGrid small { font-size: 11px; color: #555; }
+  #panel .close { position: absolute; top: 10px; right: 12px; background: none; border: none; font-size: 22px; cursor: pointer; }
+  #panel p { font-size: 14px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<header>
+  <button id="helpBtn" aria-label="How to play">?</button>
+  <h1>WORDLE</h1>
+  <button id="statsBtn" aria-label="Statistics">Stats</button>
+</header>
+
+<main>
+  <div id="toast"><span></span></div>
+  <div id="board" aria-label="Guess board"></div>
+  <div id="stats"></div>
+  <button id="again">Play again</button>
+  <div id="keyboard"></div>
+</main>
+
+<div id="panel" role="dialog" aria-modal="true">
+  <div class="card">
+    <button class="close" id="closeBtn" aria-label="Close">×</button>
+    <h2 id="panelTitle">HOW TO PLAY</h2>
+    <div id="panelBody"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // Words are a short original list of common five-letter words, not the NYT list.
+  const WORDS = `about above actor adult after again agent agree ahead alarm album alert alike alive allow alone along amber
+  angel anger angle apple apply arena argue arise armor array aside asset avoid award aware badge baker basic beach begin
+  being bench berry birth black blade blame blank blast blaze bleak blend bless blind block blood bloom board boast bonus
+  boost bound brain brand brave bread break breed brick bride brief bring broad broke brown brush build bunch burst cabin
+  cable candy carry catch cause chain chair chalk charm chart chase cheap check cheek cheer chess chest chief child civil
+  claim class clean clear clerk click climb clock close cloud coach coast color comet coral couch could count court cover
+  crack craft crash crazy cream crime cross crowd crown cruel crush curve cycle daily dance death debut decay delay dense
+  depth devil diary digit dirty disco doubt dozen draft drama dream dress drift drink drive eager early earth eight elite
+  email empty enemy enjoy enter equal error essay event exact exist extra fable faith false fancy fault fence fever fiber
+  field fifth fight final first flame flash fleet flesh float flood floor flour fluid focus force forge forum found frame
+  fresh front fruit funny giant given glass globe glory glove grace grade grain grand grape grass great green greet grief
+  grill grind group grove guard guess guest guide habit happy harsh haste haven heart heavy hello honey honor horse hotel
+  house human humor hurry ideal image index inner input issue ivory jelly jewel joint judge juice knife knock known label
+  labor large laser later laugh layer learn lease least leave legal lemon level light limit linen liver lobby local logic
+  loose lover lower loyal lucky lunar lunch magic major maker manor maple march marsh match mayor medal media mercy merit
+  metal meter midst might minor minus mixed model money month moral motor mount mouse mouth movie music naive nerve never
+  newly night noble noise north notch novel nurse ocean offer often olive onset opera orbit order other outer owner paint
+  panel paper party pasta patch pause peace pearl pedal penny phase phone photo piano piece pilot pinch pitch pixel pizza
+  place plain plane plant plate plaza plead point polar porch pound power press price pride prime print prior prize proof
+  proud pulse punch pupil queen quick quiet quilt quite quote radio raise rally ranch range rapid ratio reach ready realm
+  rebel reign relax reply rider ridge rifle right rigid rival river roast robin robot rocky rough round route royal rugby
+  ruler rural sadly saint salad sauce scale scare scene scope score scout screw sense serve seven shade shake shall shame
+  shape share sharp sheep sheet shelf shell shift shine shirt shock shoot shore short shout sight silly since sixth sixty
+  skill sleep slice slide slope small smart smell smile smoke snack snake solar solid solve sorry sound south space spare
+  spark speak speed spend spent spice spine spite split spoon sport spray squad stack staff stage stake stand start state
+  steam steel steep stick stock stone stool store storm story stove straw strip stuck study stuff style sugar suite sunny
+  super surf swamp swear sweet swift swing sword table taste teach thank theft theme thick thing third thorn those three
+  throw thumb tiger tight timer title toast today token`.split(/\s+/).filter(w => /^[a-z]{5}$/.test(w));
+  const WORD_SET = new Set(WORDS);
+
+  const $ = s => document.querySelector(s);
+  const board = $("#board"), keyboard = $("#keyboard"), toast = $("#toast span"), statsEl = $("#stats"), again = $("#again");
+  const ROWS = 6, LEN = 5, ROWS_KEYS = ["QWERTYUIOP", "ASDFGHJKL", "ENTER ZXCVBNM BACK"];
+  const STORE = "wordle-clone-v1";
+
+  let mode, target, guesses, current, status, tileEls, busy;
+
+  // ---- storage ----
+  const load = () => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } };
+  const save = data => { try { localStorage.setItem(STORE, JSON.stringify(data)); } catch {} };
+  const dayKey = () => { const d = new Date(); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); };
+  const dayIndex = () => Math.floor(Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()) / 86400000);
+
+  // ---- setup ----
+  function startGame(kind) {
+    const data = load();
+    if (kind === "daily") {
+      const today = dayKey();
+      mode = "daily";
+      if (data.daily && data.daily.date === today) {
+        ({ target, guesses, status } = data.daily);
+      } else {
+        target = WORDS[dayIndex() % WORDS.length];
+        guesses = []; status = "playing";
+        data.daily = { date: today, target, guesses, status };
+        save(data);
+      }
+    } else {
+      mode = "random";
+      target = WORDS[Math.floor(Math.random() * WORDS.length)];
+      guesses = []; status = "playing";
+    }
+    current = ""; busy = false;
+    render();
+  }
+
+  function persist() {
+    if (mode !== "daily") return;
+    const data = load();
+    data.daily = { date: dayKey(), target, guesses, status };
+    save(data);
+  }
+
+  // ---- scoring ----
+  function score(guess, answer) {
+    const res = Array(LEN).fill("absent"), counts = {};
+    for (let i = 0; i < LEN; i++) {
+      if (guess[i] === answer[i]) res[i] = "correct";
+      else counts[answer[i]] = (counts[answer[i]] || 0) + 1;
+    }
+    for (let i = 0; i < LEN; i++) {
+      if (res[i] !== "correct" && counts[guess[i]] > 0) { res[i] = "present"; counts[guess[i]]--; }
+    }
+    return res;
+  }
+
+  // ---- rendering ----
+  function buildBoard() {
+    board.innerHTML = "";
+    tileEls = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = document.createElement("div");
+      row.className = "row";
+      tileEls[r] = [];
+      for (let c = 0; c < LEN; c++) {
+        const t = document.createElement("div");
+        t.className = "tile";
+        row.appendChild(t);
+        tileEls[r][c] = t;
+      }
+      board.appendChild(row);
+    }
+  }
+
+  function buildKeyboard() {
+    keyboard.innerHTML = "";
+    for (const line of ROWS_KEYS) {
+      const row = document.createElement("div");
+      row.className = "krow";
+      for (const k of line.split(" ")) {
+        if (k === "ENTER" || k === "BACK") {
+          row.appendChild(makeKey(k, "wide"));
+        } else {
+          for (const ch of k) row.appendChild(makeKey(ch));
+        }
+      }
+      keyboard.appendChild(row);
+    }
+  }
+
+  function makeKey(label, cls = "") {
+    const b = document.createElement("button");
+    b.className = "key " + cls;
+    b.textContent = label === "BACK" ? "⌫" : label;
+    b.dataset.key = label;
+    b.setAttribute("aria-label", label === "BACK" ? "Backspace" : label);
+    b.addEventListener("click", () => press(label));
+    return b;
+  }
+
+  function paintBoard() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < LEN; c++) {
+        const t = tileEls[r][c];
+        t.className = "tile";
+        t.textContent = "";
+        if (r < guesses.length) {
+          t.textContent = guesses[r].word[c];
+          t.classList.add(guesses[r].res[c]);
+        } else if (r === guesses.length && c < current.length) {
+          t.textContent = current[c];
+          t.classList.add("filled", "pop");
+        }
+      }
+    }
+  }
+
+  function paintKeyboard() {
+    const rank = { absent: 0, present: 1, correct: 2 };
+    const best = {};
+    for (const g of guesses) g.word.split("").forEach((ch, i) => {
+      const r = g.res[i];
+      if (best[ch] === undefined || rank[r] > rank[best[ch]]) best[ch] = r;
+    });
+    keyboard.querySelectorAll(".key").forEach(b => {
+      b.className = "key " + (b.classList.contains("wide") ? "wide " : "");
+      const st = best[b.dataset.key];
+      if (st) b.classList.add(st);
+    });
+  }
+
+  function render() {
+    buildBoard();
+    buildKeyboard();
+    paintBoard();
+    paintKeyboard();
+    updateStatus();
+  }
+
+  function updateStatus() {
+    const s = load().stats || { played: 0, wins: 0, streak: 0 };
+    statsEl.textContent = status === "playing"
+      ? (mode === "daily" ? "Daily puzzle. Guess the five-letter word." : "Practice round.")
+      : status === "won" ? "You got it in " + guesses.length + "!" : "The word was " + target.toUpperCase() + ".";
+    again.classList.toggle("show", status !== "playing" || mode === "random");
+    again.textContent = status === "playing" ? "New practice word" : "Play again";
+  }
+
+  function say(msg) {
+    toast.textContent = msg;
+    toast.classList.add("show");
+    clearTimeout(say.t);
+    say.t = setTimeout(() => toast.classList.remove("show"), 1400);
+  }
+
+  function shakeRow() {
+    const row = board.children[guesses.length];
+    row.classList.remove("shake");
+    void row.offsetWidth;
+    row.classList.add("shake");
+  }
+
+  // ---- input ----
+  function press(key) {
+    if (busy || status !== "playing") return;
+    if (key === "ENTER") return submit();
+    if (key === "BACK") { current = current.slice(0, -1); return paintBoard(); }
+    if (/^[A-Z]$/.test(key) && current.length < LEN) { current += key.toLowerCase(); paintBoard(); }
+  }
+
+  function submit() {
+    if (current.length < LEN) { say("Not enough letters"); shakeRow(); return; }
+    if (!WORD_SET.has(current)) { say("Not in word list"); shakeRow(); return; }
+    const res = score(current, target);
+    guesses.push({ word: current, res });
+    current = "";
+    busy = true;
+    const r = guesses.length - 1;
+    // Reveal tiles one by one with a flip.
+    res.forEach((state, c) => {
+      setTimeout(() => {
+        const t = tileEls[r][c];
+        t.textContent = guesses[r].word[c];
+        t.classList.remove("pop");
+        t.classList.add("flip");
+        setTimeout(() => { t.classList.remove("flip", "filled"); t.classList.add(state); }, 250);
+      }, c * 250);
+    });
+    setTimeout(() => {
+      busy = false;
+      paintKeyboard();
+      if (res.every(s => s === "correct")) {
+        status = "won";
+        say(["Genius", "Magnificent", "Impressive", "Splendid", "Great", "Phew"][guesses.length - 1] || "Well done");
+        recordResult(true);
+      } else if (guesses.length === ROWS) {
+        status = "lost";
+        say(target.toUpperCase());
+        recordResult(false);
+      }
+      persist();
+      updateStatus();
+    }, LEN * 250 + 300);
+  }
+
+  function recordResult(won) {
+    const data = load();
+    const s = data.stats || { played: 0, wins: 0, streak: 0, best: 0 };
+    s.played++;
+    if (won) { s.wins++; s.streak++; s.best = Math.max(s.best, s.streak); } else s.streak = 0;
+    data.stats = s;
+    save(data);
+  }
+
+  document.addEventListener("keydown", e => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!$("#panel").classList.contains("show")) {
+      if (e.key === "Enter") press("ENTER");
+      else if (e.key === "Backspace") press("BACK");
+      else if (/^[a-zA-Z]$/.test(e.key)) press(e.key.toUpperCase());
+    } else if (e.key === "Escape") closePanel();
+  });
+
+  // ---- panels ----
+  function openPanel(title, html) {
+    $("#panelTitle").textContent = title;
+    $("#panelBody").innerHTML = html;
+    $("#panel").classList.add("show");
+  }
+  function closePanel() { $("#panel").classList.remove("show"); }
+
+  $("#helpBtn").addEventListener("click", () => openPanel("HOW TO PLAY",
+    `<p>Guess the hidden five-letter word in six tries.</p>
+     <p>Each guess must be a real word from the list. After each guess the tiles change colour:</p>
+     <p><b style="color:#6aaa64">Green</b> = right letter, right place.<br>
+        <b style="color:#c9b458">Yellow</b> = in the word, wrong place.<br>
+        <b style="color:#787c7e">Grey</b> = not in the word.</p>
+     <p>A new daily word comes each day. Or use "New practice word" for a random one.</p>`));
+
+  $("#statsBtn").addEventListener("click", () => {
+    const s = load().stats || { played: 0, wins: 0, streak: 0, best: 0 };
+    const pct = s.played ? Math.round(s.wins / s.played * 100) : 0;
+    openPanel("STATISTICS", `<div id="statsGrid">
+      <div><b>${s.played}</b><small>Played</small></div>
+      <div><b>${pct}</b><small>Win %</small></div>
+      <div><b>${s.streak}</b><small>Current streak</small></div>
+      <div><b>${s.best || 0}</b><small>Best streak</small></div></div>`);
+  });
+
+  $("#closeBtn").addEventListener("click", closePanel);
+  $("#panel").addEventListener("click", e => { if (e.target.id === "panel") closePanel(); });
+
+  again.addEventListener("click", () => {
+    if (status === "playing") startGame("random");
+    else startGame("daily");
+  });
+
+  startGame("daily");
+})();
+</script>
+</body>
+</html>
